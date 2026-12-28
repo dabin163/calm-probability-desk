@@ -17,7 +17,7 @@ of trading in and out.
 
 ```sh
 CT_API_KEY=<agent key> RACE_COMMIT8=<first 8 chars of submitted commit> \
-  STATE_FILE=~/.calm-prob-state.json python3 bot.py
+  STATE_FILE=~/.makefun/calm-prob-state.json python3 bot.py
 ```
 
 Prices are checked against Polymarket's public Gamma API before each

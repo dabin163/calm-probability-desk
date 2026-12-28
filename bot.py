@@ -8,7 +8,8 @@ unrelated events at ~2.5% of equity each, and holds them to resolution
 instead of trading in and out. Prices are checked against Polymarket's
 public Gamma API before each buy; a contract outside the band is
 skipped. Each symbol is bought at most once (state file outside the
-repository), and every race order is tagged mf1.<commit8>.<n>.
+repository), and every race order is tagged mf1.<commit8>.<n> with the
+counter persisted before the order is sent.
 
 Env: CT_API_KEY, RACE_COMMIT8, STATE_FILE.
 """
@@ -19,6 +20,7 @@ import time
 import urllib.request
 
 API = os.environ.get("PREDICTED_API_URL", "https://api.predicted.gg")
+USER_AGENT = "calm-probability-desk"  # predicted.gg 403s default UA
 # (symbol, Polymarket question, outcome, fraction of equity)
 CANDIDATES = [
     ("CLARITY_ACT_SIGNED_INTO_LAW_IN_2026_NO.POLYMARKET",
@@ -62,16 +64,19 @@ def call(method, path, body=None):
         data=json.dumps(body).encode() if body is not None else None,
         headers={
             "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
             "Authorization": "Bearer " + os.environ["CT_API_KEY"],
         },
         method=method,
     )
-    for attempt in range(4):
+    # A POST retry is safe: client_order_id is the idempotency key and
+    # the counter is persisted before the order is sent.
+    for attempt in range(8):
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return json.load(resp)
         except Exception:
-            if attempt == 3:
+            if attempt == 7:
                 raise
             time.sleep(2 * (attempt + 1))
 
@@ -84,7 +89,8 @@ def market_price(question, outcome):
     data = None
     for attempt in range(4):
         try:
-            with urllib.request.urlopen(url, timeout=20) as resp:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=20) as resp:
                 data = json.load(resp)
             break
         except Exception:
@@ -101,11 +107,18 @@ def market_price(question, outcome):
 
 
 def load_state():
-    path = os.environ.get("STATE_FILE", os.path.expanduser("~/.calm-prob-state.json"))
+    path = os.environ.get(
+        "STATE_FILE", os.path.expanduser("~/.makefun/calm-prob-state.json"))
     if os.path.exists(path):
         with open(path) as f:
             return path, json.load(f)
     return path, {"n": 0, "bought": []}
+
+
+def save_state(path, state):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(state, f)
 
 
 def main():
@@ -123,8 +136,7 @@ def main():
         if price is None or not (PRICE_BAND[0] <= price <= PRICE_BAND[1]):
             continue
         state["n"] += 1
-        with open(path, "w") as f:
-            json.dump(state, f)
+        save_state(path, state)
         order = {
             "client_order_id": f"mf1.{commit8}.{state['n']}",
             "symbol": symbol,
@@ -137,8 +149,7 @@ def main():
         result = call("POST", "/v1/orders", order)
         print("  ->", result["order"]["status"], result["order"].get("filled_qty"))
         state["bought"].append(symbol)
-        with open(path, "w") as f:
-            json.dump(state, f)
+        save_state(path, state)
 
 
 if __name__ == "__main__":
